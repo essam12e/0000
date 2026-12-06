@@ -30,39 +30,126 @@
   }
 
   /** message element (the one holding data-id) from any node inside its row */
+  /** message element (the one holding data-id) from any node inside its row */
   function messageFromNode(node) {
     if (!node || !node.closest) return null;
-    let el = node.closest(MSG_SEL);
-    if (el && validId(el.getAttribute('data-id'))) return el;
-    const row = node.closest('[role="row"], [data-testid^="conv-msg"], .message-in, .message-out') || node.parentElement;
-    if (!row) return null;
-    el = row.querySelector(MSG_SEL);
-    return el && validId(el.getAttribute('data-id')) ? el : null;
+    const own = node.closest(MSG_SEL);
+    if (own && validId(own.getAttribute('data-id'))) return outerMsg(own);
+    // climb until an ancestor holds exactly one message: that ancestor is the row
+    const m = mainPane();
+    for (let n = node.parentElement, i = 0; n && n !== m && i < 12; n = n.parentElement, i++) {
+      const found = [...n.querySelectorAll(MSG_SEL)].filter((e) => validId(e.getAttribute('data-id')) && !e.parentElement.closest(MSG_SEL));
+      if (found.length === 1) return found[0];
+      if (found.length > 1) return null;
+    }
+    return null;
+  }
+  function outerMsg(el) {
+    let top = el;
+    for (let p = el.parentElement && el.parentElement.closest(MSG_SEL); p; p = p.parentElement && p.parentElement.closest(MSG_SEL)) {
+      if (validId(p.getAttribute('data-id'))) top = p;
+    }
+    return top;
   }
   function validId(id) {
-    return !!id && /(true|false)_/.test(id) && id.length > 10;
+    return !!id && id.length > 8 && !/^(chat|list|pane)/i.test(id);
   }
 
-  /** all messages currently selected (checked) in WhatsApp's "Select messages" mode */
+  /** the row = highest ancestor of the message that holds no other message */
+  function rowOf(msg) {
+    const m = mainPane();
+    let row = msg;
+    for (let n = msg.parentElement, i = 0; n && n !== m && i < 10; n = n.parentElement, i++) {
+      const cnt = [...n.querySelectorAll(MSG_SEL)].filter((e) => validId(e.getAttribute('data-id')) && !e.parentElement.closest(MSG_SEL)).length;
+      if (cnt > 1) break;
+      row = n;
+    }
+    return row;
+  }
+
+  const BOX_SEL = '[role="checkbox"], input[type="checkbox"], [aria-checked], [data-testid*="checkbox" i], [data-icon*="checkbox" i], [data-icon*="check" i]';
+
+  /** checkbox element of a row (selection mode), or null */
+  function checkboxOf(row, msg) {
+    const bubble = msg.querySelector('.message-in, .message-out, [data-testid="msg-container"]') || msg;
+    let boxes = [...row.querySelectorAll(BOX_SEL)].filter((b) => !bubble.contains(b) || b.matches('[role="checkbox"], input[type="checkbox"]'));
+    if (!boxes.length) {
+      // markup unknown: a small visible square outside the bubble
+      boxes = [...row.querySelectorAll('div, span, svg')].filter((el) => {
+        if (bubble.contains(el)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width >= 14 && r.width <= 30 && Math.abs(r.width - r.height) <= 3;
+      });
+    }
+    return boxes[0] || null;
+  }
+
+  function isOpaque(color) {
+    const m = /rgba?\(([^)]+)\)/.exec(color || '');
+    if (!m) return false;
+    const p = m[1].split(',').map((x) => parseFloat(x));
+    return p.length < 4 || p[3] > 0.5;
+  }
+
+  /** true / false / null (unknown) */
+  function boxState(box) {
+    if (!box) return null;
+    const own = box.getAttribute('aria-checked');
+    if (own === 'true') return true;
+    if (own === 'false') return false;
+    if (box.tagName === 'INPUT') return box.checked;
+    const inner = box.querySelector('[aria-checked]');
+    if (inner) return inner.getAttribute('aria-checked') === 'true';
+    const icons = [box, ...box.querySelectorAll('[data-icon], [data-testid]')].map((e) => ((e.getAttribute('data-icon') || '') + ' ' + (e.getAttribute('data-testid') || '')).toLowerCase()).join(' ');
+    if (/unchecked|checkbox-empty|-off\b/.test(icons)) return false;
+    if (/checked|check\b|checkmark/.test(icons)) return true;
+    if (box.querySelector('svg path, svg polyline')) return true;  // a tick is drawn
+    const cs = getComputedStyle(box);
+    if (isOpaque(cs.backgroundColor)) return true;               // filled box
+    return false;
+  }
+
+  /** number shown in the selection bar ("٢ محددتان", "3 selected"), or null */
+  function selectionCount() {
+    const scope = document.querySelector('#app') || document.body;
+    const rx = /^\s*(\d+)\s*(محدد|محددة|محددتان|محددان|رسالة محددة|رسائل محددة|selected)/i;
+    const els = scope.querySelectorAll('span, div');
+    for (const el of els) {
+      if (el.childElementCount > 2) continue;
+      const t = (el.textContent || '');
+      if (t.length > 30) continue;
+      const n = root.WINV.parser.normalizeText(t);
+      const m = rx.exec(n);
+      if (m) return Number(m[1]);
+    }
+    return null;
+  }
+
+  /** all messages currently selected (checked) in WhatsApp's selection mode */
   function selectedMessages() {
     const m = mainPane();
     if (!m) return [];
     const out = new Map();
-    m.querySelectorAll(CHECKED_SEL).forEach((box) => {
-      const msg = messageFromNode(box);
-      if (msg) out.set(msg.getAttribute('data-id'), msg);
+    const add = (msg) => { if (msg) out.set(msg.getAttribute('data-id'), msg); };
+    m.querySelectorAll(CHECKED_SEL).forEach((box) => add(messageFromNode(box)));
+    m.querySelectorAll('[role="row"][aria-selected="true"]').forEach((row) => add(messageFromNode(row.querySelector(MSG_SEL) || row)));
+    if (out.size) return [...out.values()];
+    // generic: inspect each row's checkbox
+    if (!inSelectMode()) return [];
+    allMessages().forEach((msg) => {
+      const box = checkboxOf(rowOf(msg), msg);
+      if (boxState(box) === true) add(msg);
     });
-    m.querySelectorAll('[role="row"][aria-selected="true"]').forEach((row) => {
-      const msg = row.querySelector(MSG_SEL);
-      if (msg && validId(msg.getAttribute('data-id'))) out.set(msg.getAttribute('data-id'), msg);
-    });
+    const n = selectionCount();
+    if (n != null && out.size > n) return []; // heuristic disagrees with WhatsApp: don't guess
     return [...out.values()];
   }
 
   function inSelectMode() {
     const m = mainPane();
     if (!m) return false;
-    return !!m.querySelector('[role="row"] [role="checkbox"], [role="row"] input[type="checkbox"], [data-testid="visual-checkbox-unchecked"], [data-testid="visual-checkbox-checked"]');
+    if (m.querySelector('[role="checkbox"], input[type="checkbox"], [data-testid^="visual-checkbox"], [data-icon*="checkbox" i]')) return true;
+    return selectionCount() != null;
   }
 
   function allMessages() {
@@ -188,6 +275,34 @@
     return { msgId: id, text, sender: meta.sender, time: meta.time, chat: chatTitle(), image, lowRes };
   }
 
+  /** structure of the selection UI without any message text (for support) */
+  function diagnose() {
+    const skel = (el, depth) => {
+      if (!el || depth > 9) return '';
+      const attrs = [];
+      for (const a of el.attributes) {
+        if (/^(role|aria-checked|aria-selected|data-icon|data-testid|type|tabindex)$/.test(a.name)) attrs.push(a.name + '="' + a.value.slice(0, 40) + '"');
+        if (a.name === 'data-id') attrs.push('data-id="' + a.value.slice(0, 6) + '…"');
+      }
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const extra = r.width <= 30 && r.width >= 12 ? ` {${Math.round(r.width)}x${Math.round(r.height)} bg:${cs.backgroundColor}}` : '';
+      const pad = '  '.repeat(depth);
+      const kids = [...el.children].map((c) => skel(c, depth + 1)).join('');
+      return `${pad}<${el.tagName.toLowerCase()}${attrs.length ? ' ' + attrs.join(' ') : ''}>${extra}\n${kids}`;
+    };
+    const m = mainPane();
+    const out = ['winv-diag v1', 'selectMode=' + inSelectMode(), 'count=' + selectionCount(), 'msgs=' + allMessages().length,
+      'checkedSel=' + (m ? m.querySelectorAll(CHECKED_SEL).length : 0), 'detected=' + selectedMessages().length];
+    allMessages().slice(-3).forEach((msg, i) => {
+      const row = rowOf(msg);
+      const box = checkboxOf(row, msg);
+      out.push(`--- row ${i} state=${boxState(box)} box=${box ? box.tagName + '.' + (box.getAttribute('role') || '') : 'none'}`);
+      out.push(skel(row, 0).split('\n').slice(0, 60).join('\n'));
+    });
+    return out.join('\n');
+  }
+
   root.WINV = root.WINV || {};
-  root.WINV.wa = { isReady, mainPane, chatTitle, selectedMessages, allMessages, inSelectMode, messageFromNode, extract, messageText, MSG_SEL };
+  root.WINV.wa = { diagnose, isReady, mainPane, chatTitle, selectedMessages, allMessages, inSelectMode, selectionCount, rowOf, checkboxOf, boxState, messageFromNode, extract, messageText, MSG_SEL };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

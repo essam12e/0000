@@ -222,16 +222,60 @@
     }
   }
 
+  // ---- selection tracking ----
+  // Layer 1: read WhatsApp's checkboxes (wa.selectedMessages).
+  // Layer 2: WhatsApp's selection counter ("٢ محددتان"): when it goes up, the
+  //          message the user just clicked (or opened the menu on) was selected.
+  const T = { count: 0, clickMsg: null, clickAt: 0, menuMsg: null, menuAt: 0, picks: [] };
+
+  function trackPointer(ev) {
+    if (host.contains(ev.target)) return;
+    const pane = wa.mainPane();
+    if (!pane || !pane.contains(ev.target)) return;
+    const msg = wa.messageFromNode(ev.target);
+    if (!msg) return;
+    if (wa.inSelectMode()) { T.clickMsg = msg; T.clickAt = Date.now(); }
+    else { T.menuMsg = msg; T.menuAt = Date.now(); }
+  }
+
+  function selectionDelta() {
+    const n = wa.selectionCount();
+    const prev = T.count;
+    if (n == null) { T.count = 0; T.picks = []; return []; }
+    T.count = n;
+    if (n <= prev) {
+      if (n < prev && T.clickMsg) T.picks = T.picks.filter((m) => m !== T.clickMsg);
+      return [];
+    }
+    let msg = null;
+    if (prev === 0 && T.menuMsg && Date.now() - T.menuAt < 60000) msg = T.menuMsg;   // entered via "إعادة توجيه"
+    if (T.clickMsg && Date.now() - T.clickAt < 4000) msg = T.clickMsg;               // clicked a row in select mode
+    T.clickMsg = null;
+    if (prev === 0) T.menuMsg = null;
+    if (!msg || !msg.isConnected) return [];
+    if (!T.picks.includes(msg)) T.picks.push(msg);
+    return [msg];
+  }
+
   function scanSelection() {
-    if (!S.settings || !S.settings.capture) return;
-    const all = wa.selectedMessages();
-    const ids = new Set(all.map((el) => el.getAttribute('data-id')));
-    S.dismissed.forEach((id) => { if (!ids.has(id)) S.dismissed.delete(id); });
+    if (!S.settings) return;
+    const delta = selectionDelta();
+    if (!S.settings.capture) return;
+    const read = wa.selectedMessages();
+    const ids = new Set(read.map((el) => el.getAttribute('data-id')));
+    S.dismissed.forEach((id) => { if (!ids.has(id) && !delta.some((m) => m.getAttribute('data-id') === id)) S.dismissed.delete(id); });
+    const all = read.concat(delta.filter((m) => !ids.has(m.getAttribute('data-id'))));
     const sel = all.filter((el) => !S.dismissed.has(el.getAttribute('data-id')));
     if (sel.length) {
       const n = enqueue(sel, false);
       if (n) toast(n === 1 ? 'تمت إضافة رسالة للجرد ✓' : `تمت إضافة ${n} رسائل للجرد ✓`);
     }
+  }
+
+  function currentSelection() {
+    const read = wa.selectedMessages();
+    const ids = new Set(read.map((el) => el.getAttribute('data-id')));
+    return read.concat(T.picks.filter((m) => m.isConnected && !ids.has(m.getAttribute('data-id'))));
   }
 
   // number badge on messages that are already in the inventory
@@ -266,13 +310,14 @@
     btn.querySelector('span').textContent = added ? 'مضاف' : 'جرد';
     btn.hidden = false;
     const bw = btn.offsetWidth || 64;
-    // inside the bubble, top corner facing the middle of the chat
+    // outside the bubble, on the side facing the middle of the chat
+    // (never over WhatsApp's menu arrow or the selection checkbox)
     const pane = wa.mainPane().getBoundingClientRect();
     const towardsLeft = (r.left + r.right) / 2 > (pane.left + pane.right) / 2;
-    let left = towardsLeft ? r.left + 6 : r.right - bw - 6;
+    let left = towardsLeft ? r.left - bw - 8 : r.right + 8;
     left = Math.max(8, Math.min(window.innerWidth - bw - 8, left));
     btn.style.left = left + 'px';
-    btn.style.top = Math.max(8, r.top + 6) + 'px';
+    btn.style.top = Math.max(8, r.top + Math.min(r.height / 2 - 14, 40)) + 'px';
   }
 
   // ---------------- rendering ----------------
@@ -363,10 +408,16 @@
       <label class="opt"><span>تحويل حروف رقم الصنف إلى كبيرة (CAPITAL)</span><span class="switch" style="flex:none"><input type="checkbox" id="oUpper" ${S.settings.upperCode ? 'checked' : ''}><i></i></span></label>
       <label class="opt"><span>إذا كان رقم الصنف موجودًا في الملف: حدّث صفه بدل إضافة صف جديد</span><span class="switch" style="flex:none"><input type="checkbox" id="oUpdate" ${S.settings.updateExisting ? 'checked' : ''}><i></i></span></label>
       <label class="opt"><span>أقل ارتفاع لصف الصورة (نقطة)</span><input type="number" id="oRowH" min="30" max="400" value="${S.settings.imageRowHeightPt}"></label>
+      <div class="opt"><span>تشخيص: إذا ما انضاف التحديد، حدّد رسالة ثم اضغط «نسخ التشخيص» وأرسله للمطوّر (بدون نصوص الرسائل)</span><button class="btn" id="oDiag" style="height:32px;flex:none">نسخ التشخيص</button></div>
     </div>`;
     const save = () => store.saveSettings(S.settings);
     shadow.getElementById('oUpper').onchange = (e) => { S.settings.upperCode = e.target.checked; save(); };
     shadow.getElementById('oUpdate').onchange = (e) => { S.settings.updateExisting = e.target.checked; save(); };
+    shadow.getElementById('oDiag').onclick = async () => {
+      const txt = wa.diagnose();
+      try { await navigator.clipboard.writeText(txt); toast('تم نسخ التشخيص ✓ الصقه في المحادثة'); }
+      catch (_) { prompt('انسخ النص التالي:', txt); }
+    };
     shadow.getElementById('oRowH').onchange = (e) => { S.settings.imageRowHeightPt = Math.max(30, Math.min(400, Number(e.target.value) || 80)); save(); };
   }
 
@@ -519,8 +570,8 @@
     $('btnDownload').onclick = download;
     $('btnOriginal').onclick = downloadOriginal;
     $('btnAddSel').onclick = () => {
-      const sel = wa.selectedMessages();
-      if (!sel.length) { toast('ما فيه رسائل محددة في واتساب', true); return; }
+      const sel = currentSelection();
+      if (!sel.length) { toast('ما قدرت أقرأ التحديد — جرّب «تشخيص» من الخيارات وأرسل النتيجة', true); return; }
       const n = enqueue(sel, true);
       toast(n ? `تمت إضافة ${n} ✓` : 'الرسائل المحددة مضافة مسبقًا');
     };
@@ -528,7 +579,7 @@
       if (!S.entries.length) return;
       if (!confirm(`حذف كل الأصناف (${S.entries.length})؟ لا يمكن التراجع.`)) return;
       S.entries = S.entries.filter((e) => e.status === 'loading');
-      wa.selectedMessages().forEach((el) => S.dismissed.add(el.getAttribute('data-id')));
+      currentSelection().forEach((el) => S.dismissed.add(el.getAttribute('data-id')));
       S.known = new Set(S.entries.map((e) => e.msgId));
       S.images = {};
       await store.clearEntries();
@@ -551,17 +602,19 @@
     // selection detection: clicks, attribute changes and a slow safety poll
     let scanT;
     const soon = () => { clearTimeout(scanT); scanT = setTimeout(scanSelection, 80); };
+    document.addEventListener('pointerdown', trackPointer, true);
+    document.addEventListener('contextmenu', trackPointer, true);
     document.addEventListener('click', (e) => { if (!host.contains(e.target)) { soon(); setTimeout(scanSelection, 400); } }, true);
     const mo = new MutationObserver((muts) => {
       let sel = false, added = false;
       for (const m of muts) {
-        if (m.type === 'attributes') sel = true;
+        if (m.type === 'attributes') { if (!host.contains(m.target) && (m.attributeName !== 'class' || wa.mainPane() && wa.mainPane().contains(m.target))) sel = true; }
         else if (m.addedNodes.length) added = true;
       }
       if (sel) soon();
-      if (added) { markAdded(); renderStatusThrottled(); }
+      if (added) { markAdded(); renderStatusThrottled(); soon(); }
     });
-    mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-checked', 'aria-selected', 'checked', 'data-icon'] });
+    mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-checked', 'aria-selected', 'checked', 'data-icon', 'class'] });
     setInterval(() => { scanSelection(); renderStatus(); }, 1200);
     document.addEventListener('mouseover', onHover, { passive: true });
     window.addEventListener('scroll', () => { $('hoverAdd').hidden = true; hoverMsg = null; }, true);

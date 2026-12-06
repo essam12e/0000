@@ -18,6 +18,9 @@ const cases = [
   ['Qty: 9 Code: zz.10.4 Name: Hammer', { code: 'zz.10.4', name: 'Hammer', count: 9 }],
   ['A-12 = 0', { code: 'A-12', name: '', count: 0 }],
   ['‏AB_77‏  صمام  = ٢٫٥', { code: 'AB_77', name: 'صمام', count: 2.5 }],
+  ['صنف 22907-1\nعدد=2', { code: '22907-1', name: '', count: 2 }],
+  ['رقم الصنف 8300-7\nالعدد 2', { code: '8300-7', name: '', count: 2 }],
+  ['صنف مسامير 5', { code: '', name: 'مسامير', count: 5 }],
 ];
 
 let failed = 0;
