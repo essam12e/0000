@@ -155,10 +155,10 @@
 
   function matchHtml(e) {
     if (e.status === 'loading' || !S.file || !S.codeIndex) return '';
-    if (!S.settings.updateExisting) return '<span class="match new">يُضاف في آخر الملف</span>';
-    if (!e.code) return '<span class="match new">بدون رقم صنف — يُضاف في آخر الملف</span>';
+    if (!S.settings.updateExisting) return '<span class="match new">صف جديد</span>';
+    if (!e.code) return '<span class="match new">بدون رقم صنف — صف جديد</span>';
     const r = S.codeIndex.find(e.code);
-    return r ? `<span class="match ok">✓ موجود في الملف — صف ${r}</span>` : '<span class="match new">غير موجود في الملف — يُضاف في الآخر</span>';
+    return r ? `<span class="match ok">✓ موجود في الملف — صف ${r}</span>` : '<span class="match new">صف جديد</span>';
   }
 
   async function ensureWb() {
@@ -362,6 +362,7 @@
     let wb;
     try { wb = await ensureWb(); } catch (e) { box.innerHTML = '<div class="empty">تعذّر فتح الملف المحفوظ</div>'; return; }
     const ws = wb.getWorksheet(L.sheetName) || wb.worksheets[0];
+    S.autoStart = excel.firstFreeRow(ws, Object.assign({}, L, { startRow: 0 }));
     const key = ws.name + '|' + L.headerRow + '|' + L.map.code;
     if (!S.codeIndex || S.codeIndexKey !== key) {
       S.codeIndex = excel.buildCodeIndex(ws, L);
@@ -385,6 +386,7 @@
         ${fieldSel('code', true)}${fieldSel('name', true)}${fieldSel('count', true)}${fieldSel('image', true)}
         ${fieldSel('serial', false)}
         <label><span>صف العناوين</span><input type="number" min="1" max="200" id="hdrRow" value="${L.headerRow}"></label>
+        <label><span>تبدأ الإضافة من الصف</span><input type="number" min="${L.headerRow + 1}" id="startRow" value="${L.startRow || ''}" placeholder="تلقائي: ${S.autoStart}"></label>
         ${wb.worksheets.length > 1 ? `<label class="full"><span>الورقة</span><select id="sheetSel">${sheets}</select></label>` : ''}
       </div></div>`;
     shadow.getElementById('btnChange').onclick = () => $('fileInput').click();
@@ -392,6 +394,10 @@
     box.querySelectorAll('select[data-field]').forEach((s) => {
       s.onchange = () => updateLayout({ map: { [s.dataset.field]: Number(s.value) } });
     });
+    shadow.getElementById('startRow').onchange = (e) => {
+      const v = Number(e.target.value);
+      updateLayout({ startRow: v > L.headerRow ? Math.floor(v) : 0 });
+    };
     shadow.getElementById('hdrRow').onchange = (e) => {
       const v = Math.max(1, Math.min(200, Number(e.target.value) || 1));
       updateLayout({ headerRow: v });
@@ -412,7 +418,9 @@
     const chips = ['code', 'name', 'count', 'image'].filter((f) => L.map[f]).map((f) =>
       `<span class="chip">${excel.FIELD_LABELS[f]}: ${excel.colLetter(L.map[f])}</span>`).join('');
     const state = miss.length ? `<span class="warn">ناقص: ${miss.map((f) => excel.FIELD_LABELS[f]).join('، ')}</span>` : '<span class="ok">✓ الأعمدة مربوطة</span>';
-    return `<button class="mapsum" id="mapSum" aria-expanded="${mapIsOpen(L)}">${state}<span class="chips">${chips}</span><span class="chev">${mapIsOpen(L) ? '▲' : '▼'}</span></button>`;
+    const start = L.startRow && L.startRow > L.headerRow ? L.startRow : S.autoStart;
+    const startTxt = start ? `<span class="chip">تبدأ الإضافة من الصف ${start}</span>` : '';
+    return `<button class="mapsum" id="mapSum" aria-expanded="${mapIsOpen(L)}">${state}<span class="chips">${startTxt}${chips}</span><span class="chev">${mapIsOpen(L) ? '▲' : '▼'}</span></button>`;
   }
 
   function renderOpts() {

@@ -150,18 +150,28 @@
   }
 
   /** Rows (1-based) that already hold data under the header. */
+  /** a real typed value (formulas, zeros of formulas and blanks of a template don't count) */
+  function hasData(cell) {
+    const v = cell && cell.value;
+    if (v == null) return false;
+    if (typeof v === 'object' && (v.formula || v.sharedFormula)) return false;
+    return cellText(cell).trim() !== '';
+  }
+
+  /**
+   * Last row that really holds an item: judged on the item-code and item-name
+   * columns only, so a pre-numbered template (serials, borders, formulas,
+   * zeros in the count column) is treated as empty.
+   */
   function lastUsedRow(ws, layout) {
-    const cols = ['code', 'name', 'count', 'serial'].map((f) => layout.map[f]).filter(Boolean);
+    let cols = ['code', 'name'].map((f) => layout.map[f]).filter(Boolean);
+    if (!cols.length) cols = ['count'].map((f) => layout.map[f]).filter(Boolean);
     const imgCol = layout.map.image;
     let last = layout.headerRow;
     const maxR = ws.rowCount || layout.headerRow;
-    for (let r = layout.headerRow + 1; r <= maxR; r++) {
+    for (let r = maxR; r > layout.headerRow; r--) {
       const row = ws.getRow(r);
-      const filled = cols.some((c) => {
-        if (c === layout.map.serial) return false; // pre-numbered empty rows still count as free
-        return hasValue(row.getCell(c));
-      });
-      if (filled) last = r;
+      if (cols.some((c) => hasData(row.getCell(c)))) { last = r; break; }
     }
     if (imgCol) {
       ws.getImages().forEach((img) => {
@@ -173,6 +183,25 @@
       });
     }
     return last;
+  }
+
+  /** first row new items are written to (auto, or the user's choice) */
+  function firstFreeRow(ws, layout) {
+    if (layout.startRow && layout.startRow > layout.headerRow) return layout.startRow;
+    return lastUsedRow(ws, layout) + 1;
+  }
+
+  /** bold + centered, keeping the cell's own font family/size/color */
+  function emphasize(cell) {
+    cell.style = cloneStyle(cell.style); // cells can share one style object: detach first
+    const font = Object.assign({}, cell.font || {}, { bold: true });
+    const alignment = Object.assign({}, cell.alignment || {}, { horizontal: 'center', vertical: 'middle', wrapText: true });
+    cell.font = font;
+    cell.alignment = alignment;
+  }
+  function hasOwnStyle(cell) {
+    const st = cell.style || {};
+    return !!((st.border && Object.keys(st.border).length) || (st.fill && st.fill.type && st.fill.pattern !== 'none') || st.numFmt);
   }
 
   function cloneStyle(style) {
@@ -271,7 +300,7 @@
     }
 
     const minImgHeightPt = opts.imageRowHeightPt || 80;
-    let next = used + 1;
+    let next = firstFreeRow(ws, layout);
     const report = { appended: 0, updated: 0, images: 0, firstNewRow: null, rows: [] };
 
     for (const e of entries) {
@@ -285,20 +314,21 @@
       if (isNew) {
         for (let c = 1; c <= maxCol; c++) {
           const cell = row.getCell(c);
-          if (!cell.isMerged || cell.master === cell) cell.style = cloneStyle(tplStyles[c]);
+          if ((!cell.isMerged || cell.master === cell) && !hasOwnStyle(cell)) cell.style = cloneStyle(tplStyles[c]);
         }
         if (tplHeight && !row.height) row.height = tplHeight;
-        if (map.serial && !hasValue(row.getCell(map.serial))) row.getCell(map.serial).value = ++serial;
-        if (map.code && e.code) row.getCell(map.code).value = String(e.code);
-        if (map.name && e.name) row.getCell(map.name).value = String(e.name);
+        if (map.serial && !hasValue(row.getCell(map.serial))) { row.getCell(map.serial).value = ++serial; emphasize(row.getCell(map.serial)); }
+        if (map.code && e.code) { row.getCell(map.code).value = String(e.code); emphasize(row.getCell(map.code)); }
+        if (map.name && e.name) { row.getCell(map.name).value = String(e.name); emphasize(row.getCell(map.name)); }
         report.appended++;
       } else {
-        if (map.name && e.name && !hasValue(row.getCell(map.name))) row.getCell(map.name).value = String(e.name);
+        if (map.name && e.name && !hasData(row.getCell(map.name))) { row.getCell(map.name).value = String(e.name); emphasize(row.getCell(map.name)); }
         report.updated++;
       }
       if (map.count && e.count !== '' && e.count != null) {
         const n = Number(e.count);
         row.getCell(map.count).value = Number.isFinite(n) ? n : String(e.count);
+        emphasize(row.getCell(map.count));
       }
 
       // Image fitted inside its cell (or merged block), aspect ratio kept, centered.
@@ -339,6 +369,6 @@
   }
 
   root.WINV = root.WINV || {};
-  root.WINV.excel = { FIELDS, FIELD_LABELS, detectLayout, detectInSheet, buildCodeIndex, headersOf, sheetInfo, buildWorkbook, colLetter, cellText, norm };
+  root.WINV.excel = { FIELDS, FIELD_LABELS, detectLayout, detectInSheet, buildCodeIndex, firstFreeRow, headersOf, sheetInfo, buildWorkbook, colLetter, cellText, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.WINV.excel;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
