@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>جرد واتساب</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="../icons/icon48.png" alt="" width="36" height="36">
+    <div><h1>جرد واتساب</h1><p id="status"><i class="dot" id="dot"></i><span id="statusTxt">جارٍ الفحص…</span></p></div>
+  </header>
+  <main>
+    <div class="grid">
+      <div class="stat"><b id="items">0</b><span>صنف محفوظ</span></div>
+      <div class="stat"><b id="file" class="file">—</b><span>ملف الإكسل</span></div>
+    </div>
+    <button class="btn primary" id="open">فتح واتساب ويب</button>
+    <button class="btn" id="panel" disabled>إظهار لوحة الجرد</button>
+    <button class="btn" id="download" disabled>تنزيل ملف الإكسل</button>
+  </main>
+  <footer>كل البيانات محفوظة على جهازك فقط</footer>
+  <script src="popup.js"></script>
+</body>
+</html>
