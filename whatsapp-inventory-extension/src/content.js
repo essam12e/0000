@@ -67,6 +67,11 @@
         </div>
         <div>
           <div class="sec-title"><span>الأصناف المضافة <b id="countTitle">0</b></span><span id="queueTxt"></span></div>
+          <div class="search" id="searchBox">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="q" type="search" placeholder="ابحث برقم الصنف أو الاسم أو نص الرسالة…" autocomplete="off" spellcheck="false">
+            <span id="qCount"></span>
+          </div>
           <div class="list" id="list"></div>
         </div>
       </div>
@@ -86,6 +91,37 @@
       </footer>
     </section>
     <button class="hover-add" id="hoverAdd" hidden>${ICON.plus}<span>جرد</span></button>
+    <div class="lb" id="lb" hidden role="dialog" aria-modal="true" aria-label="معاينة الصنف">
+      <div class="lb-box">
+        <div class="lb-stage" id="lbStage">
+          <img id="lbImg" alt="">
+          <div class="lb-noimg" id="lbNoImg">بدون صورة</div>
+          <div class="lb-zoom">
+            <button class="iconbtn" id="lbZoomIn" title="تكبير (+)">＋</button>
+            <span id="lbZoomTxt">100%</span>
+            <button class="iconbtn" id="lbZoomOut" title="تصغير (−)">－</button>
+            <button class="iconbtn" id="lbRotate" title="تدوير العرض">⟳</button>
+          </div>
+        </div>
+        <aside class="lb-side">
+          <div class="lb-head">
+            <span class="idx" id="lbIdx">1</span>
+            <b id="lbPos">1 / 1</b>
+            <button class="iconbtn" id="lbClose" title="إغلاق (Esc)">${ICON.close}</button>
+          </div>
+          <label class="lb-f"><span>رقم الصنف</span><input id="lbCode" data-k="code" class="code" spellcheck="false"></label>
+          <label class="lb-f"><span>اسم الصنف</span><input id="lbName" data-k="name" spellcheck="false"></label>
+          <label class="lb-f"><span>الجرد الفعلي</span><input id="lbCount" data-k="count" class="cnt" inputmode="decimal"></label>
+          <div id="lbMatch" class="mrow"></div>
+          <div class="lb-msg"><span>نص الرسالة</span><p id="lbText"></p><small id="lbMeta"></small></div>
+          <div class="lb-nav">
+            <button class="btn" id="lbPrev">→ السابق</button>
+            <button class="btn primary" id="lbNext">التالي ←</button>
+          </div>
+          <p class="lb-hint">Enter: التالي · الأسهم: تنقّل · Esc: إغلاق · اضغط الصورة للتكبير</p>
+        </aside>
+      </div>
+    </div>
     <div class="toast" id="toast" hidden></div>
     <input type="file" id="fileInput" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
   </div>`;
@@ -449,7 +485,7 @@
     const cntEmpty = e.count === null || e.count === '' || e.count === undefined;
     return `<div class="item ${e.status === 'loading' ? 'loading' : ''} ${S.newIds.has(e.id) ? 'new' : ''}" data-id="${e.id}" title="${esc(e.text || '')}">
       <div class="idx">${i + 1}</div>
-      <div class="thumb">${thumb}</div>
+      <button class="thumb" data-a="view" title="تكبير الصورة وتعديل البيانات">${thumb}</button>
       <div class="fields">
         <input class="code" data-k="code" value="${esc(e.code)}" placeholder="رقم الصنف" spellcheck="false">
         <input class="cnt ${cntEmpty ? 'empty-v' : ''}" data-k="count" value="${cntEmpty ? '' : esc(e.count)}" placeholder="الجرد" inputmode="decimal">
@@ -463,12 +499,138 @@
       </div></div>`;
   }
 
+  // ---------------- search ----------------
+  const qNorm = (v) => excel.norm(parser.normalizeText(v == null ? '' : String(v)));
+  function matches(e, q) {
+    if (!q) return true;
+    const hay = qNorm([e.code, e.name, e.count, e.text, e.sender].join(' '));
+    const hayLoose = hay.replace(/[-_/.\s#]/g, '');
+    return q.split(' ').every((t) => hay.includes(t) || hayLoose.includes(t.replace(/[-_/.#]/g, '')));
+  }
+  function visibleEntries() {
+    const q = qNorm($('q').value);
+    return S.entries.map((e, i) => ({ e, i })).filter(({ e }) => matches(e, q));
+  }
+
+  // ---------------- lightbox ----------------
+  const LB = { id: null, zoom: 1, rot: 0 };
+  function openLb(id) {
+    LB.id = id; LB.zoom = 1; LB.rot = 0;
+    $('lb').hidden = false;
+    fillLb();
+    setTimeout(() => $('lbName').focus(), 30);
+  }
+  function closeLb() { $('lb').hidden = true; LB.id = null; renderList(); }
+  function lbList() { return visibleEntries().filter(({ e }) => e.status !== 'loading'); }
+  function fillLb() {
+    const list = lbList();
+    let pos = list.findIndex(({ e }) => e.id === LB.id);
+    if (pos < 0) { if (!list.length) return closeLb(); pos = 0; LB.id = list[0].e.id; }
+    const { e, i } = list[pos];
+    const img = S.images[e.id];
+    $('lbImg').hidden = !img; $('lbNoImg').hidden = !!img;
+    if (img) $('lbImg').src = img;
+    applyZoom();
+    $('lbIdx').textContent = i + 1;
+    $("lbPos").textContent = `${pos + 1} من ${list.length}`;
+    $('lbCode').value = e.code || '';
+    $('lbName').value = e.name || '';
+    $('lbCount').value = e.count == null ? '' : e.count;
+    $('lbMatch').innerHTML = matchHtml(e);
+    $('lbText').textContent = e.text || '—';
+    $('lbMeta').textContent = [e.sender, e.time, e.chat].filter(Boolean).join(' · ');
+    $('lbPrev').disabled = pos === 0;
+    $('lbNext').disabled = pos === list.length - 1;
+  }
+  function stepLb(d) {
+    const list = lbList();
+    const pos = list.findIndex(({ e }) => e.id === LB.id);
+    const n = list[pos + d];
+    if (!n) return false;
+    LB.id = n.e.id; LB.zoom = 1; LB.rot = 0;
+    fillLb();
+    return true;
+  }
+  function applyZoom() {
+    const img = $('lbImg');
+    img.style.transform = `rotate(${LB.rot}deg) scale(${LB.zoom})`;
+    $('lbStage').classList.toggle('zoomed', LB.zoom > 1);
+    $('lbZoomTxt').textContent = Math.round(LB.zoom * 100) + '%';
+  }
+  function setZoom(z, ev) {
+    const stage = $('lbStage');
+    const img = $('lbImg');
+    LB.zoom = Math.max(1, Math.min(6, z));
+    if (ev && LB.zoom > 1) {
+      const r = img.getBoundingClientRect();
+      img.style.transformOrigin = `${((ev.clientX - r.left) / r.width) * 100}% ${((ev.clientY - r.top) / r.height) * 100}%`;
+    } else if (LB.zoom === 1) img.style.transformOrigin = '50% 50%';
+    applyZoom();
+    void stage;
+  }
+  function lbEdit(inp) {
+    const e = S.entries.find((x) => x.id === LB.id);
+    if (!e) return;
+    const k = inp.dataset.k;
+    if (k === 'count') {
+      const v = parser.normalizeText(inp.value).replace(',', '.');
+      e.count = v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : v);
+    } else e[k] = inp.value;
+    if (k === 'code') $('lbMatch').innerHTML = matchHtml(e);
+    scheduleSave();
+    renderFooter();
+  }
+  function wireLb() {
+    ['lbCode', 'lbName', 'lbCount'].forEach((id) => {
+      $(id).addEventListener('input', (ev) => lbEdit(ev.target));
+      $(id).addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); if (stepLb(1)) $(id).focus(); else toast('هذا آخر صنف'); }
+      });
+    });
+    $('lbClose').onclick = closeLb;
+    $('lbPrev').onclick = () => stepLb(-1);
+    $('lbNext').onclick = () => stepLb(1);
+    $('lbZoomIn').onclick = () => setZoom(LB.zoom + 0.5);
+    $('lbZoomOut').onclick = () => setZoom(LB.zoom - 0.5);
+    $('lbRotate').onclick = () => { LB.rot = (LB.rot + 90) % 360; applyZoom(); };
+    $('lbImg').onclick = (ev) => setZoom(LB.zoom > 1 ? 1 : 2.5, ev);
+    $('lbStage').addEventListener('wheel', (ev) => { ev.preventDefault(); setZoom(LB.zoom + (ev.deltaY < 0 ? 0.25 : -0.25), ev); }, { passive: false });
+    $('lbStage').addEventListener('mousemove', (ev) => {
+      if (LB.zoom <= 1) return;
+      const img = $('lbImg'), r = $('lbStage').getBoundingClientRect();
+      img.style.transformOrigin = `${((ev.clientX - r.left) / r.width) * 100}% ${((ev.clientY - r.top) / r.height) * 100}%`;
+    });
+    $('lb').addEventListener('mousedown', (ev) => { if (ev.target === $('lb')) closeLb(); });
+    document.addEventListener('keydown', (ev) => {
+      if ($('lb').hidden) return;
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeLb(); return; }
+      const a = shadow.activeElement;
+      if (a && a.tagName === 'INPUT') return;
+      const acts = {
+        ArrowRight: () => stepLb(-1), // RTL: right = previous
+        ArrowLeft: () => stepLb(1),
+        '+': () => setZoom(LB.zoom + 0.5), '=': () => setZoom(LB.zoom + 0.5),
+        '-': () => setZoom(LB.zoom - 0.5)
+      };
+      if (!acts[ev.key]) return;
+      ev.preventDefault(); ev.stopPropagation();
+      acts[ev.key]();
+    }, true);
+  }
+
   function renderList() {
     const list = $('list');
     const active = shadow.activeElement;
-    const focusKey = active && active.dataset && active.dataset.k ? [active.closest('.item').dataset.id, active.dataset.k, active.selectionStart] : null;
-    list.innerHTML = S.entries.length ? S.entries.map(itemHtml).join('') :
-      '<div class="empty"><b>لا توجد أصناف بعد</b>افتح محادثة في واتساب، ثم اختر «تحديد الرسائل» وحدّد الرسائل — أو مرّر على الرسالة واضغط «جرد».</div>';
+    const item = active && active.closest && active.closest('.item');
+    const focusKey = item && active.dataset && active.dataset.k ? [item.dataset.id, active.dataset.k, active.selectionStart] : null;
+    const vis = visibleEntries();
+    const q = $('q').value.trim();
+    $('searchBox').hidden = !S.entries.length;
+    $('qCount').textContent = q ? `${vis.length} من ${S.entries.length}` : '';
+    list.innerHTML = !S.entries.length
+      ? '<div class="empty"><b>لا توجد أصناف بعد</b>افتح محادثة في واتساب، ثم اختر «تحديد الرسائل» وحدّد الرسائل — أو مرّر على الرسالة واضغط «جرد».</div>'
+      : vis.length ? vis.map(({ e, i }) => itemHtml(e, i)).join('')
+      : `<div class="empty"><b>لا توجد نتائج</b>ما فيه صنف يطابق «${esc(q)}»</div>`;
     S.newIds.clear();
     if (focusKey) {
       const inp = list.querySelector(`.item[data-id="${focusKey[0]}"] input[data-k="${focusKey[1]}"]`);
@@ -514,6 +676,7 @@
       const b = ev.target.closest('button[data-a]');
       if (!b) return;
       const id = b.closest('.item').dataset.id;
+      if (b.dataset.a === 'view') { const it = S.entries.find((x) => x.id === id); if (it && it.status !== 'loading') openLb(id); return; }
       const i = S.entries.findIndex((x) => x.id === id);
       if (i < 0) return;
       const a = b.dataset.a;
@@ -623,6 +786,10 @@
       $('hoverAdd').querySelector('span').textContent = 'مضاف';
     };
     wireList();
+    wireLb();
+    let qT;
+    $('q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(renderList, 120); });
+    $('q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('q').value = ''; renderList(); } });
 
     // keep the panel's keystrokes away from WhatsApp shortcuts
     ['keydown', 'keyup', 'keypress', 'paste'].forEach((t) => host.addEventListener(t, (e) => e.stopPropagation()));
