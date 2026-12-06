@@ -116,6 +116,10 @@ button { cursor: pointer; }
 .fields .cnt { text-align: center; font-weight: 700; color: var(--accent-hi); }
 .fields .cnt.empty-v { color: var(--warn); }
 .fields .name { grid-column: 1 / -1; }
+.mrow { grid-column: 1 / -1; min-height: 18px; }
+.match { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 16px; }
+.match.ok { background: var(--accent-soft); color: var(--accent-hi); border: 1px solid rgba(74,222,128,.35); }
+.match.new { background: rgba(251,191,36,.12); color: var(--warn); border: 1px solid rgba(251,191,36,.35); }
 .acts { display: flex; flex-direction: column; gap: 4px; }
 .acts button { width: 28px; height: 20px; border-radius: 4px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); display: grid; place-items: center; padding: 0; }
 .acts button:hover { color: var(--text); border-color: var(--line-2); }

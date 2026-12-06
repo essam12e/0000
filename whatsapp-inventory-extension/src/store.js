@@ -36,12 +36,14 @@
     return out.buffer;
   }
 
-  const DEFAULT_SETTINGS = { capture: true, upperCode: false, updateExisting: false, imageRowHeightPt: 80, panelOpen: true };
+  const DEFAULT_SETTINGS = { capture: true, upperCode: false, updateExisting: true, imageRowHeightPt: 80, panelOpen: true };
 
   const store = {
     async getSettings() {
       const v = await get(K_SETTINGS);
-      return Object.assign({}, DEFAULT_SETTINGS, v[K_SETTINGS] || {});
+      const out = Object.assign({}, DEFAULT_SETTINGS, v[K_SETTINGS] || {});
+      if (!out.v11) { out.updateExisting = true; out.v11 = true; } // v1.1: match by item code by default
+      return out;
     },
     async saveSettings(s) { await set({ [K_SETTINGS]: s }); },
 

@@ -179,8 +179,52 @@
     return style ? JSON.parse(JSON.stringify(style)) : {};
   }
 
+  // strict key: digits normalized, spaces/invisible chars removed, upper case
   function normCode(s) {
-    return String(s == null ? '' : s).replace(/[\s​-‏]/g, '').toUpperCase();
+    const t = root.WINV && root.WINV.parser ? root.WINV.parser.normalizeText(s) : String(s == null ? '' : s);
+    return t.replace(/[\s​-‏ '"]/g, '').toUpperCase();
+  }
+  // loose key: also ignores separators (22907-1 == 22907/1 == 229071)
+  function looseCode(s) {
+    return normCode(s).replace(/[-_/\\.#,،:]/g, '');
+  }
+
+  /** Map item code -> row number for the data under the header. */
+  function buildCodeIndex(ws, layout) {
+    const strict = new Map(), loose = new Map();
+    const col = layout.map && layout.map.code;
+    if (!ws || !col) return { strict, loose, size: 0, find: () => null };
+    const last = ws.rowCount || layout.headerRow;
+    for (let r = layout.headerRow + 1; r <= last; r++) {
+      const raw = cellText(ws.getRow(r).getCell(col));
+      if (!raw) continue;
+      const k = normCode(raw);
+      if (!k) continue;
+      if (!strict.has(k)) strict.set(k, r);
+      const l = looseCode(raw);
+      if (l) loose.set(l, loose.has(l) && loose.get(l) !== r ? -1 : r); // -1 = ambiguous
+    }
+    const find = (code) => {
+      const k = normCode(code);
+      if (!k) return null;
+      if (strict.has(k)) return strict.get(k);
+      const l = looseCode(code);
+      const r = l ? loose.get(l) : undefined;
+      return r && r > 0 ? r : null;
+    };
+    return { strict, loose, size: strict.size, find };
+  }
+
+  /** remove pictures already anchored on a given cell (they get replaced) */
+  function removeImagesAt(ws, r, c) {
+    if (!Array.isArray(ws._media)) return;
+    ws._media = ws._media.filter((m) => {
+      if (m.type !== 'image' || !m.range || !m.range.tl) return true;
+      const tl = m.range.tl;
+      const mr = Math.floor(tl.nativeRow != null ? tl.nativeRow : tl.row) + 1;
+      const mc = Math.floor(tl.nativeCol != null ? tl.nativeCol : tl.col) + 1;
+      return !(mr === r && mc === c);
+    });
   }
 
   function dataUrlInfo(dataUrl) {
@@ -214,14 +258,8 @@
     for (let c = 1; c <= maxCol; c++) tplStyles[c] = cloneStyle(tplRow.getCell(c).style);
     const tplHeight = tplRow.height;
 
-    // Existing codes (for update mode)
-    const codeRows = new Map();
-    if (opts.updateExisting && map.code) {
-      for (let r = layout.headerRow + 1; r <= used; r++) {
-        const k = normCode(cellText(ws.getRow(r).getCell(map.code)));
-        if (k && !codeRows.has(k)) codeRows.set(k, r);
-      }
-    }
+    // Existing codes: the entry is written into the row of its item
+    const index = opts.updateExisting ? buildCodeIndex(ws, layout) : null;
 
     // Serial continuation
     let serial = 0;
@@ -234,13 +272,14 @@
 
     const minImgHeightPt = opts.imageRowHeightPt || 80;
     let next = used + 1;
-    const report = { appended: 0, updated: 0, images: 0 };
+    const report = { appended: 0, updated: 0, images: 0, firstNewRow: null, rows: [] };
 
     for (const e of entries) {
       let r, isNew = true;
-      const k = normCode(e.code);
-      if (opts.updateExisting && k && codeRows.has(k)) { r = codeRows.get(k); isNew = false; }
-      else r = next++;
+      const found = index ? index.find(e.code) : null;
+      if (found) { r = found; isNew = false; }
+      else { r = next++; if (report.firstNewRow == null) report.firstNewRow = r; }
+      report.rows.push(r);
 
       const row = ws.getRow(r);
       if (isNew) {
@@ -267,6 +306,7 @@
       if (map.image && info) {
         const curPt = row.height || (ws.properties && ws.properties.defaultRowHeight) || 15;
         if (curPt < minImgHeightPt) row.height = minImgHeightPt;
+        if (!isNew) removeImagesAt(ws, r, map.image);
         const merge = mergeRangeAt(ws, r, map.image);
         const c0 = merge ? merge.left : map.image, c1 = merge ? merge.right : map.image;
         const r0 = merge ? merge.top : r, r1 = merge ? merge.bottom : r;
@@ -299,6 +339,6 @@
   }
 
   root.WINV = root.WINV || {};
-  root.WINV.excel = { FIELDS, FIELD_LABELS, detectLayout, detectInSheet, headersOf, sheetInfo, buildWorkbook, colLetter, cellText, norm };
+  root.WINV.excel = { FIELDS, FIELD_LABELS, detectLayout, detectInSheet, buildCodeIndex, headersOf, sheetInfo, buildWorkbook, colLetter, cellText, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.WINV.excel;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

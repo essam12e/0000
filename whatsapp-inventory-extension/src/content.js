@@ -142,7 +142,7 @@
       const bytes = await file.arrayBuffer();
       const wb = await loadWorkbook(bytes);
       const layout = excel.detectLayout(wb);
-      S.wb = wb;
+      S.wb = wb; S.codeIndex = null;
       S.file = await store.saveFile({ name: file.name, size: file.size, type: file.type, uploadedAt: Date.now(), layout }, bytes);
       const miss = ['code', 'name', 'count', 'image'].filter((f) => !layout.map[f]).map((f) => excel.FIELD_LABELS[f]);
       toast(miss.length ? 'تم رفع الملف — حدّد يدويًا: ' + miss.join('، ') : 'تم رفع الملف وتعرّفت على الأعمدة ✓', miss.length > 0);
@@ -151,6 +151,14 @@
       console.error('[winv]', e);
       toast('تعذّر قراءة الملف: ' + (e.message || e), true);
     }
+  }
+
+  function matchHtml(e) {
+    if (e.status === 'loading' || !S.file || !S.codeIndex) return '';
+    if (!S.settings.updateExisting) return '<span class="match new">يُضاف في آخر الملف</span>';
+    if (!e.code) return '<span class="match new">بدون رقم صنف — يُضاف في آخر الملف</span>';
+    const r = S.codeIndex.find(e.code);
+    return r ? `<span class="match ok">✓ موجود في الملف — صف ${r}</span>` : '<span class="match new">غير موجود في الملف — يُضاف في الآخر</span>';
   }
 
   async function ensureWb() {
@@ -354,6 +362,12 @@
     let wb;
     try { wb = await ensureWb(); } catch (e) { box.innerHTML = '<div class="empty">تعذّر فتح الملف المحفوظ</div>'; return; }
     const ws = wb.getWorksheet(L.sheetName) || wb.worksheets[0];
+    const key = ws.name + '|' + L.headerRow + '|' + L.map.code;
+    if (!S.codeIndex || S.codeIndexKey !== key) {
+      S.codeIndex = excel.buildCodeIndex(ws, L);
+      S.codeIndexKey = key;
+      renderList();
+    }
     const headers = excel.headersOf(ws, L.headerRow);
     const opt = (sel) => '<option value="0">— غير محدد —</option>' + headers.map((h) =>
       `<option value="${h.col}" ${h.col === sel ? 'selected' : ''}>${h.letter}${h.text ? ' · ' + esc(h.text.slice(0, 28)) : ''}</option>`).join('');
@@ -406,13 +420,13 @@
     b.innerHTML = `<div class="opts">
       <div class="sec-title" style="margin:0"><b>الخيارات</b></div>
       <label class="opt"><span>تحويل حروف رقم الصنف إلى كبيرة (CAPITAL)</span><span class="switch" style="flex:none"><input type="checkbox" id="oUpper" ${S.settings.upperCode ? 'checked' : ''}><i></i></span></label>
-      <label class="opt"><span>إذا كان رقم الصنف موجودًا في الملف: حدّث صفه بدل إضافة صف جديد</span><span class="switch" style="flex:none"><input type="checkbox" id="oUpdate" ${S.settings.updateExisting ? 'checked' : ''}><i></i></span></label>
+      <label class="opt"><span>مطابقة رقم الصنف مع الملف: يعبّي الجرد الفعلي والصورة في صف الصنف نفسه (الأصناف غير الموجودة تنضاف في الآخر)</span><span class="switch" style="flex:none"><input type="checkbox" id="oUpdate" ${S.settings.updateExisting ? 'checked' : ''}><i></i></span></label>
       <label class="opt"><span>أقل ارتفاع لصف الصورة (نقطة)</span><input type="number" id="oRowH" min="30" max="400" value="${S.settings.imageRowHeightPt}"></label>
       <div class="opt"><span>تشخيص: إذا ما انضاف التحديد، حدّد رسالة ثم اضغط «نسخ التشخيص» وأرسله للمطوّر (بدون نصوص الرسائل)</span><button class="btn" id="oDiag" style="height:32px;flex:none">نسخ التشخيص</button></div>
     </div>`;
     const save = () => store.saveSettings(S.settings);
     shadow.getElementById('oUpper').onchange = (e) => { S.settings.upperCode = e.target.checked; save(); };
-    shadow.getElementById('oUpdate').onchange = (e) => { S.settings.updateExisting = e.target.checked; save(); };
+    shadow.getElementById('oUpdate').onchange = (e) => { S.settings.updateExisting = e.target.checked; save(); renderList(); };
     shadow.getElementById('oDiag').onclick = async () => {
       const txt = wa.diagnose();
       try { await navigator.clipboard.writeText(txt); toast('تم نسخ التشخيص ✓ الصقه في المحادثة'); }
@@ -432,6 +446,7 @@
         <input class="code" data-k="code" value="${esc(e.code)}" placeholder="رقم الصنف" spellcheck="false">
         <input class="cnt ${cntEmpty ? 'empty-v' : ''}" data-k="count" value="${cntEmpty ? '' : esc(e.count)}" placeholder="الجرد" inputmode="decimal">
         <input class="name" data-k="name" value="${esc(e.name)}" placeholder="اسم الصنف">
+        <div class="mrow">${matchHtml(e)}</div>
       </div>
       <div class="acts">
         <button data-a="up" title="لأعلى">${ICON.up}</button>
@@ -483,6 +498,7 @@
         e.count = v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : v);
         inp.classList.toggle('empty-v', v === '');
       } else e[inp.dataset.k] = inp.value;
+      if (inp.dataset.k === 'code') { const mr = inp.closest('.item').querySelector('.mrow'); if (mr) mr.innerHTML = matchHtml(e); }
       scheduleSave();
       renderFooter();
     });
@@ -534,7 +550,11 @@
         updateExisting: S.settings.updateExisting, imageRowHeightPt: S.settings.imageRowHeightPt
       });
       saveBlob(new Blob([buffer], { type: XLSX_MIME }), S.file.name);
-      toast(`تم التنزيل ✓ — ${report.appended} صف جديد${report.updated ? '، ' + report.updated + ' محدّث' : ''}، ${report.images} صورة`);
+      const parts = [];
+      if (report.updated) parts.push(`${report.updated} صنف تعبّى في صفه`);
+      if (report.appended) parts.push(`${report.appended} صنف جديد في آخر الملف من الصف ${report.firstNewRow}`);
+      if (report.images) parts.push(`${report.images} صورة`);
+      toast('تم التنزيل ✓ — ' + (parts.join('، ') || 'بدون أصناف'));
     } catch (e) {
       console.error('[winv]', e);
       toast('فشل إنشاء الملف: ' + (e.message || e), true);
