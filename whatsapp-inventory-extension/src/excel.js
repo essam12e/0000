@@ -154,6 +154,7 @@
   function hasData(cell) {
     const v = cell && cell.value;
     if (v == null) return false;
+    if (cell.isMerged) return false; // a merged title ("أعمال اليوم ...") is not an item
     if (typeof v === 'object' && (v.formula || v.sharedFormula)) return false;
     return cellText(cell).trim() !== '';
   }
@@ -185,10 +186,31 @@
     return last;
   }
 
+  /** a section/title row: its item columns are part of a horizontal merge */
+  function isSectionRow(ws, r, layout) {
+    const cols = ['code', 'name', 'count'].map((f) => layout.map[f]).filter(Boolean);
+    return cols.some((c) => {
+      const m = mergeRangeAt(ws, r, c);
+      return m && m.right > m.left;
+    });
+  }
+  /** row free for a new item: not a title row and no item written in it */
+  function isFreeRow(ws, r, layout) {
+    if (isSectionRow(ws, r, layout)) return false;
+    const row = ws.findRow(r); // read only: don't create rows
+    if (!row) return true;
+    return !['code', 'name'].map((f) => layout.map[f]).filter(Boolean).some((c) => hasData(row.getCell(c)));
+  }
+  function nextFreeRow(ws, r, layout) {
+    const guard = r + 100000;
+    while (r < guard && !isFreeRow(ws, r, layout)) r++;
+    return r;
+  }
+
   /** first row new items are written to (auto, or the user's choice) */
   function firstFreeRow(ws, layout) {
-    if (layout.startRow && layout.startRow > layout.headerRow) return layout.startRow;
-    return lastUsedRow(ws, layout) + 1;
+    const from = layout.startRow && layout.startRow > layout.headerRow ? layout.startRow : lastUsedRow(ws, layout) + 1;
+    return nextFreeRow(ws, from, layout);
   }
 
   /** bold + centered, keeping the cell's own font family/size/color */
@@ -307,7 +329,11 @@
       let r, isNew = true;
       const found = index ? index.find(e.code) : null;
       if (found) { r = found; isNew = false; }
-      else { r = next++; if (report.firstNewRow == null) report.firstNewRow = r; }
+      else {
+        next = nextFreeRow(ws, next, layout); // skip day/section title rows
+        r = next++;
+        if (report.firstNewRow == null) report.firstNewRow = r;
+      }
       report.rows.push(r);
 
       const row = ws.getRow(r);

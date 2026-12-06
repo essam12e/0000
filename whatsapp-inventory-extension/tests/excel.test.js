@@ -57,3 +57,32 @@ const X = require('../src/excel.js');
   assert.strictEqual(s.getWorksheet('الجرد').rowCount, 4);
   console.log('all excel tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// Template split into day sections with merged title rows ("أعمال اليوم ...")
+(async () => {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('ورقة1', { views: [{ rightToLeft: true }] });
+  ws.getRow(2).values = ['م', 'الفرع', 'رقم الصنف', 'اسم الصنف', 'الرصيد', 'الجرد الفعلي', 'ملاحظات', 'الصورة'];
+  let r = 3, n = 1;
+  for (let day = 1; day <= 60; day++) {
+    ws.mergeCells(`A${r}:H${r}`); ws.getCell(`A${r}`).value = 'أعمال اليوم ' + day; r++;
+    for (let i = 0; i < 100; i++, r++) { ws.getCell(`A${r}`).value = n++; ws.getRow(r).height = 95; }
+  }
+  const orig = await wb.xlsx.writeBuffer();
+  const wb2 = new ExcelJS.Workbook(); await wb2.xlsx.load(orig);
+  const layout = X.detectLayout(wb2);
+  assert.strictEqual(layout.headerRow, 2);
+  assert.strictEqual(X.firstFreeRow(wb2.getWorksheet('ورقة1'), layout), 4, 'starts at first item row, under the day title');
+  const entries = Array.from({ length: 102 }, (_, i) => ({ code: 'K-' + i, name: 'صنف ' + i, count: i }));
+  const { buffer, report } = await X.buildWorkbook(orig, layout, entries, { updateExisting: true });
+  const o = new ExcelJS.Workbook(); await o.xlsx.load(buffer);
+  const s = o.getWorksheet('ورقة1');
+  assert.strictEqual(report.firstNewRow, 4);
+  assert.strictEqual(s.getCell('C4').value, 'K-0');
+  assert.strictEqual(s.getCell('A4').value, 1, 'template serial kept');
+  assert.strictEqual(s.getCell('C103').value, 'K-99');
+  assert.strictEqual(s.getCell('A104').value, 'أعمال اليوم 2', 'day title untouched');
+  assert.strictEqual(s.getCell('C105').value, 'K-100', 'continues after the title row');
+  assert.ok(s.getCell('C4').font.bold && s.getCell('C4').alignment.horizontal === 'center');
+  console.log('section template test passed');
+})().catch((e) => { console.error(e); process.exit(1); });
